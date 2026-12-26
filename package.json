@@ -1,0 +1,33 @@
+{
+  "name": "finance-manager",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Personal finance management app — React, Node/Express REST API, MySQL (with local JSON and browser localStorage fallbacks)",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.js",
+    "dev:server": "node server/index.js",
+    "dev:client": "npm --prefix client run dev",
+    "build": "npm --prefix client run build",
+    "start": "NODE_ENV=production node server/index.js",
+    "db:setup": "node server/setup-db.js",
+    "test": "node --test server/tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "mysql2": "^3.12.0"
+  },
+  "keywords": [
+    "personal-finance",
+    "budget",
+    "react",
+    "express",
+    "mysql"
+  ],
+  "license": "MIT"
+}
