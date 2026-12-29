@@ -127,7 +127,7 @@ export function Dashboard({
                   <span className="cat-dot large" style={{ background: colorForCategory(tx.category, categories) }} />
                   <span className="tx-list-info">
                     <strong>{tx.category}</strong>
-                    <small>{tx.note || formatDate(tx.date)} · {formatDate(tx.date)}</small>
+                    <small>{tx.note ? `${tx.note} · ` : ''}{formatDate(tx.date)}</small>
                   </span>
                   <span className={`tx-amount ${tx.type}`}>
                     {tx.type === 'income' ? '+' : '−'}{formatMoney(tx.amount, currency)}

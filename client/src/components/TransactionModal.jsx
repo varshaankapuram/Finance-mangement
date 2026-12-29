@@ -73,10 +73,10 @@ export function TransactionModal({ transaction, categories, currency, onSave, on
       <form onSubmit={handleSubmit} className="form">
         <div className="type-toggle" role="group" aria-label="Transaction type">
           <button type="button" className={`type-option expense ${type === 'expense' ? 'active' : ''}`} onClick={() => switchType('expense')}>
-            <Icon name="arrowDown" size={16} /> Expense
+            <Icon name="arrowUp" size={16} /> Expense
           </button>
           <button type="button" className={`type-option income ${type === 'income' ? 'active' : ''}`} onClick={() => switchType('income')}>
-            <Icon name="arrowUp" size={16} /> Income
+            <Icon name="arrowDown" size={16} /> Income
           </button>
         </div>
 

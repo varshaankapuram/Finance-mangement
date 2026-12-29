@@ -59,8 +59,9 @@ export function validateTransaction(payload, partial = false) {
   }
   if (!partial || payload.date !== undefined) {
     const date = String(payload.date || '').trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`))) {
-      throw new ValidationError('date must be YYYY-MM-DD');
+    const parsed = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00Z`) : null;
+    if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) {
+      throw new ValidationError('date must be a valid YYYY-MM-DD date');
     }
     out.date = date;
   }

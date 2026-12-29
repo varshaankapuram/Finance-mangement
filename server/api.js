@@ -46,12 +46,12 @@ export function createApi(store) {
   }));
 
   router.put('/budgets/:category', asyncHandler(async (req, res) => {
-    const budget = await store.setBudget(decodeURIComponent(req.params.category), req.body);
+    const budget = await store.setBudget(req.params.category, req.body);
     res.json({ budget });
   }));
 
   router.delete('/budgets/:category', asyncHandler(async (req, res) => {
-    const deleted = await store.deleteBudget(decodeURIComponent(req.params.category));
+    const deleted = await store.deleteBudget(req.params.category);
     if (!deleted) return res.status(404).json({ error: 'Budget not found' });
     res.status(204).end();
   }));
@@ -67,7 +67,7 @@ export function createApi(store) {
   }));
 
   router.delete('/categories/:name', asyncHandler(async (req, res) => {
-    const deleted = await store.deleteCategory(decodeURIComponent(req.params.name));
+    const deleted = await store.deleteCategory(req.params.name);
     if (!deleted) return res.status(404).json({ error: 'Category not found' });
     res.status(204).end();
   }));

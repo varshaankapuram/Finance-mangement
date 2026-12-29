@@ -33,8 +33,8 @@ async function apiRequest(path, options = {}) {
   let response;
   try {
     response = await fetch(`${base}/api${path}`, {
-      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
       ...options,
+      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
     });
   } catch {
     throw new Error('Cannot reach the Express server. Start it with `npm run dev:server` or switch to Local storage.');

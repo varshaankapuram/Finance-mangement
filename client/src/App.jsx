@@ -107,14 +107,19 @@ export default function App() {
 
   async function handleSaveTransaction(data) {
     const service = serviceRef.current;
-    if (txModal?.transaction) {
-      await service.updateTransaction(txModal.transaction.id, data);
-      notify('Transaction updated', 'success');
-    } else {
-      await service.createTransaction(data);
-      notify('Transaction added', 'success');
+    try {
+      if (txModal?.transaction) {
+        await service.updateTransaction(txModal.transaction.id, data);
+        notify('Transaction updated', 'success');
+      } else {
+        await service.createTransaction(data);
+        notify('Transaction added', 'success');
+      }
+      await refresh();
+    } catch (err) {
+      notify(err.message || 'Could not save transaction', 'error');
+      throw err;
     }
-    await refresh();
   }
 
   async function handleDeleteTransaction(id) {
@@ -149,9 +154,14 @@ export default function App() {
   }
 
   async function handleCreateCategory(data) {
-    await serviceRef.current.createCategory(data);
-    notify(`Category "${data.name}" added`, 'success');
-    await refresh();
+    try {
+      await serviceRef.current.createCategory(data);
+      notify(`Category "${data.name}" added`, 'success');
+      await refresh();
+    } catch (err) {
+      notify(err.message || 'Could not add category', 'error');
+      throw err;
+    }
   }
 
   function handleExportCSV() {

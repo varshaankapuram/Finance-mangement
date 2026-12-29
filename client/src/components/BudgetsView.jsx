@@ -7,9 +7,8 @@ export function BudgetsView({ summary, categories, currency, month, onEditBudget
   const totalLimit = budgets.reduce((s, b) => s + b.limit, 0);
   const totalSpent = budgets.reduce((s, b) => s + b.spent, 0);
   const overCount = budgets.filter((b) => b.spent > b.limit).length;
-  const unbudgeted = categories.filter(
-    (c) => c.type === 'expense' && !(c.name in Object.fromEntries(budgets.map((b) => [b.category, true])))
-  );
+  const budgetedNames = new Set(budgets.map((b) => b.category));
+  const unbudgeted = categories.filter((c) => c.type === 'expense' && !budgetedNames.has(c.name));
 
   return (
     <div className="page">

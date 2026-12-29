@@ -11,6 +11,7 @@ test('validateTransaction enforces type, amount, category and date', () => {
   assert.throws(() => validateTransaction({ type: 'expense', amount: -1, category: 'Food', date: '2026-12-23' }), ValidationError);
   assert.throws(() => validateTransaction({ type: 'transfer', amount: 5, category: 'Food', date: '2026-12-23' }), ValidationError);
   assert.throws(() => validateTransaction({ type: 'expense', amount: 5, category: 'Food', date: '12/23/2026' }), ValidationError);
+  assert.throws(() => validateTransaction({ type: 'expense', amount: 5, category: 'Food', date: '2026-02-31' }), ValidationError);
 });
 
 test('JsonStore performs full transaction and budget CRUD', async () => {

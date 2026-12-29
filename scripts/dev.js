@@ -13,11 +13,14 @@ function shutdown() {
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
+let stopping = false;
 for (const child of children) {
   child.on('exit', (code) => {
-    if (code && code !== 0) {
-      for (const other of children) other.kill('SIGTERM');
-      process.exit(code);
+    if (stopping) return;
+    stopping = true;
+    for (const other of children) {
+      if (other.exitCode === null && other.signalCode === null) other.kill('SIGTERM');
     }
+    process.exit(code ?? 0);
   });
 }
