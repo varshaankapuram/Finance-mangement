@@ -1,0 +1,207 @@
+import { STORAGE_KEYS, DEFAULT_CATEGORIES, DEFAULT_SETTINGS } from './defaults.js';
+
+function readJSON(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJSON(key, value) {
+  localStorage.setItem(key, JSON.stringify(value));
+}
+
+const uid = () =>
+  typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+export function getSettings() {
+  return { ...DEFAULT_SETTINGS, ...readJSON(STORAGE_KEYS.settings, {}) };
+}
+
+export function saveSettings(patch) {
+  const next = { ...getSettings(), ...patch };
+  writeJSON(STORAGE_KEYS.settings, next);
+  return next;
+}
+
+async function apiRequest(path, options = {}) {
+  const base = import.meta.env.VITE_API_URL || '';
+  let response;
+  try {
+    response = await fetch(`${base}/api${path}`, {
+      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+      ...options,
+    });
+  } catch {
+    throw new Error('Cannot reach the Express server. Start it with `npm run dev:server` or switch to Local storage.');
+  }
+  if (response.status === 204) return null;
+  let body = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  if (!response.ok) {
+    throw new Error(body?.error || `Request failed (${response.status})`);
+  }
+  return body;
+}
+
+export async function checkApiHealth() {
+  try {
+    const health = await apiRequest('/health');
+    return health?.ok ? health : null;
+  } catch {
+    return null;
+  }
+}
+
+export class DataService {
+  constructor(mode = getSettings().storageMode) {
+    this.mode = mode;
+  }
+
+  get isApi() {
+    return this.mode === 'api';
+  }
+
+  setMode(mode) {
+    this.mode = mode === 'api' ? 'api' : 'local';
+    saveSettings({ storageMode: this.mode });
+  }
+
+  async loadAll() {
+    if (this.isApi) {
+      const [txRes, budgetRes, catRes] = await Promise.all([
+        apiRequest('/transactions'),
+        apiRequest('/budgets'),
+        apiRequest('/categories'),
+      ]);
+      return {
+        transactions: txRes.transactions,
+        budgets: budgetRes.budgets,
+        categories: catRes.categories.length ? catRes.categories : DEFAULT_CATEGORIES,
+      };
+    }
+    return {
+      transactions: readJSON(STORAGE_KEYS.transactions, []),
+      budgets: readJSON(STORAGE_KEYS.budgets, {}),
+      categories: readJSON(STORAGE_KEYS.categories, DEFAULT_CATEGORIES),
+    };
+  }
+
+  async createTransaction(data) {
+    const payload = {
+      type: data.type,
+      amount: Number(data.amount),
+      category: data.category,
+      date: data.date,
+      note: data.note || '',
+    };
+    if (this.isApi) return (await apiRequest('/transactions', { method: 'POST', body: JSON.stringify(payload) })).transaction;
+    const tx = { id: uid(), ...payload, createdAt: new Date().toISOString() };
+    const list = readJSON(STORAGE_KEYS.transactions, []);
+    writeJSON(STORAGE_KEYS.transactions, [tx, ...list]);
+    return tx;
+  }
+
+  async updateTransaction(id, data) {
+    const payload = {
+      type: data.type,
+      amount: Number(data.amount),
+      category: data.category,
+      date: data.date,
+      note: data.note || '',
+    };
+    if (this.isApi) return (await apiRequest(`/transactions/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) })).transaction;
+    const list = readJSON(STORAGE_KEYS.transactions, []);
+    const index = list.findIndex((t) => t.id === id);
+    if (index === -1) throw new Error('Transaction not found');
+    const updated = { ...list[index], ...payload };
+    list[index] = updated;
+    writeJSON(STORAGE_KEYS.transactions, list);
+    return updated;
+  }
+
+  async deleteTransaction(id) {
+    if (this.isApi) return apiRequest(`/transactions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const list = readJSON(STORAGE_KEYS.transactions, []);
+    writeJSON(STORAGE_KEYS.transactions, list.filter((t) => t.id !== id));
+    return null;
+  }
+
+  async setBudget(category, amount) {
+    const value = Math.round(Number(amount) * 100) / 100;
+    if (this.isApi) {
+      return (await apiRequest(`/budgets/${encodeURIComponent(category)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ amount: value }),
+      })).budget;
+    }
+    const budgets = readJSON(STORAGE_KEYS.budgets, {});
+    budgets[category] = value;
+    writeJSON(STORAGE_KEYS.budgets, budgets);
+    return { category, amount: value };
+  }
+
+  async deleteBudget(category) {
+    if (this.isApi) return apiRequest(`/budgets/${encodeURIComponent(category)}`, { method: 'DELETE' });
+    const budgets = readJSON(STORAGE_KEYS.budgets, {});
+    delete budgets[category];
+    writeJSON(STORAGE_KEYS.budgets, budgets);
+    return null;
+  }
+
+  async createCategory(data) {
+    if (this.isApi) {
+      return (await apiRequest('/categories', { method: 'POST', body: JSON.stringify(data) })).category;
+    }
+    const categories = readJSON(STORAGE_KEYS.categories, DEFAULT_CATEGORIES);
+    if (categories.some((c) => c.name.toLowerCase() === data.name.toLowerCase())) {
+      throw new Error('Category already exists');
+    }
+    const next = [...categories, data];
+    writeJSON(STORAGE_KEYS.categories, next);
+    return data;
+  }
+
+  async replaceAll({ transactions, budgets }) {
+    if (this.isApi) {
+      // Remove existing transactions then insert the imported set
+      const existing = await apiRequest('/transactions');
+      for (const tx of existing.transactions) {
+        await apiRequest(`/transactions/${encodeURIComponent(tx.id)}`, { method: 'DELETE' });
+      }
+      for (const tx of transactions) {
+        await apiRequest('/transactions', {
+          method: 'POST',
+          body: JSON.stringify({
+            type: tx.type, amount: Number(tx.amount), category: tx.category,
+            date: tx.date, note: tx.note || '',
+          }),
+        });
+      }
+      const currentBudgets = await apiRequest('/budgets');
+      for (const category of Object.keys(currentBudgets.budgets)) {
+        await apiRequest(`/budgets/${encodeURIComponent(category)}`, { method: 'DELETE' });
+      }
+      for (const [category, amount] of Object.entries(budgets || {})) {
+        await apiRequest(`/budgets/${encodeURIComponent(category)}`, {
+          method: 'PUT', body: JSON.stringify({ amount: Number(amount) }),
+        });
+      }
+      return;
+    }
+    writeJSON(STORAGE_KEYS.transactions, transactions);
+    writeJSON(STORAGE_KEYS.budgets, budgets || {});
+  }
+
+  async clearAll() {
+    return this.replaceAll({ transactions: [], budgets: {} });
+  }
+}
