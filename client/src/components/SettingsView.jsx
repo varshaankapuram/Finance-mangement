@@ -3,7 +3,7 @@ import { Icon } from './Icons.jsx';
 import { CURRENCIES } from '../lib/defaults.js';
 
 export function SettingsView({
-  settings, onUpdateSettings, apiHealth, onRefreshHealth,
+  settings, user, onUpdateSettings, onRefreshHealth, onSignOut, apiHealth,
   onExportCSV, onExportJSON, onImportJSON, onLoadSample, onClearAll,
   categories, onCreateCategory, recurring, onCreateRecurring, onDeleteRecurring,
 }) {
@@ -65,6 +65,20 @@ export function SettingsView({
         </div>
       </div>
 
+      {user && settings.storageMode === 'api' && (
+        <section className="card settings-section">
+          <div className="section-head"><h2>Profile</h2><p>Signed in — your data is saved to your account</p></div>
+          <div className="profile-row">
+            <span className="user-avatar lg">{(user.name || user.email || '?').slice(0, 1).toUpperCase()}</span>
+            <div className="profile-info">
+              <strong>{user.name}</strong>
+              <small>{user.email}</small>
+            </div>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onSignOut}>Sign out</button>
+          </div>
+        </section>
+      )}
+
       <section className="card settings-section">
         <div className="section-head"><h2>Storage</h2><p>Choose where your financial data lives</p></div>
         <div className="storage-options">
@@ -74,7 +88,7 @@ export function SettingsView({
             onClick={() => onUpdateSettings({ storageMode: 'local' })}
           >
             <span className="storage-option-icon"><Icon name="wallet" size={20} /></span>
-            <span><strong>Local storage</strong><small>Private, offline, saved in this browser</small></span>
+            <span><strong>Local storage</strong><small>Private, offline, saved in this browser only</small></span>
             {settings.storageMode === 'local' && <Icon name="check" size={18} className="selected-check" />}
           </button>
           <button
@@ -83,7 +97,7 @@ export function SettingsView({
             onClick={() => onUpdateSettings({ storageMode: 'api' })}
           >
             <span className="storage-option-icon"><Icon name="database" size={20} /></span>
-            <span><strong>Server API</strong><small>Express REST API with MySQL or JSON file store</small></span>
+            <span><strong>Sign in to server</strong><small>Save to your profile and access from any device</small></span>
             {settings.storageMode === 'api' && <Icon name="check" size={18} className="selected-check" />}
           </button>
         </div>
@@ -91,8 +105,8 @@ export function SettingsView({
           <span className={`status-dot ${apiHealth ? 'online' : 'offline'}`} />
           <span>
             {apiHealth
-              ? `API reachable at /api (${apiHealth.driver === 'mysql' ? 'MySQL' : 'JSON file'} store)`
-              : 'Express API not detected — start it with `npm run dev:server` to use Server mode'}
+              ? `API reachable (${apiHealth.driver === 'mysql' ? 'MySQL' : 'JSON file'} store)`
+              : 'Server API not detected — start `npm run dev:server` locally or configure VITE_API_URL'}
           </span>
           <button type="button" className="link-btn" onClick={onRefreshHealth}>Recheck</button>
         </div>

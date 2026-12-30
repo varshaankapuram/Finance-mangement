@@ -7,8 +7,22 @@ import { BudgetsView } from './components/BudgetsView.jsx';
 import { SettingsView } from './components/SettingsView.jsx';
 import { TransactionModal } from './components/TransactionModal.jsx';
 import { BudgetModal } from './components/BudgetModal.jsx';
+import { AuthView } from './components/AuthView.jsx';
 import { buildSummary } from './lib/analytics.js';
-import { DataService, getSettings, saveSettings, checkApiHealth } from './lib/data.js';
+import {
+  AuthError,
+  DataService,
+  checkApiHealth,
+  clearAuthSession,
+  fetchCurrentUser,
+  getAuthToken,
+  getCachedUser,
+  getSettings,
+  loginAccount,
+  logoutAccount,
+  registerAccount,
+  saveSettings,
+} from './lib/data.js';
 import { transactionsToCSV, parseTransactionsCSV, downloadFile } from './lib/csv.js';
 import {
   currentMonth, shiftMonth, formatMonth, generateSampleData,
@@ -18,6 +32,10 @@ import {
 export default function App() {
   const [settings, setSettings] = useState(getSettings);
   const serviceRef = useRef(new DataService(getSettings().storageMode));
+  const [user, setUser] = useState(getCachedUser);
+  const [authReady, setAuthReady] = useState(!serviceRef.current.isApi);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState('');
   const [transactions, setTransactions] = useState([]);
   const [budgets, setBudgets] = useState({});
   const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
@@ -38,19 +56,49 @@ export default function App() {
     toastTimer.current = setTimeout(() => setToast(null), 4000);
   }, []);
 
+  const handleAuthExpired = useCallback((message) => {
+    clearAuthSession();
+    setUser(null);
+    setTransactions([]);
+    setBudgets({});
+    setCategories(DEFAULT_CATEGORIES);
+    setRecurring([]);
+    setAuthError(message || 'Session expired. Please sign in again.');
+    setAuthReady(true);
+    setLoading(false);
+  }, []);
+
+  const handleActionError = useCallback((err) => {
+    if (err instanceof AuthError) {
+      handleAuthExpired(err.message);
+      return;
+    }
+    notify(err.message || 'Something went wrong', 'error');
+  }, [handleAuthExpired, notify]);
+
   const refresh = useCallback(async () => {
+    if (serviceRef.current.isApi && !getAuthToken()) {
+      setLoading(false);
+      setAuthReady(true);
+      return;
+    }
     try {
       const data = await serviceRef.current.loadAll();
       setTransactions(data.transactions);
       setBudgets(data.budgets);
       setCategories(data.categories.length ? data.categories : DEFAULT_CATEGORIES);
       setRecurring(data.recurring || []);
+      setAuthError('');
     } catch (err) {
+      if (err instanceof AuthError) {
+        handleAuthExpired(err.message);
+        return;
+      }
       notify(err.message || 'Could not load data', 'error');
     } finally {
       setLoading(false);
     }
-  }, [notify]);
+  }, [notify, handleAuthExpired]);
 
   const refreshHealth = useCallback(async () => {
     const health = await checkApiHealth();
@@ -58,10 +106,43 @@ export default function App() {
     return health;
   }, []);
 
+  // Restore API session on load.
   useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!serviceRef.current.isApi) {
+        setAuthReady(true);
+        return;
+      }
+      const token = getAuthToken();
+      if (!token) {
+        if (!cancelled) { setUser(null); setAuthReady(true); setLoading(false); }
+        return;
+      }
+      try {
+        const me = await fetchCurrentUser();
+        if (!cancelled) {
+          setUser(me);
+          setAuthError('');
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setUser(null);
+          setAuthError(err instanceof AuthError ? err.message : 'Could not reach the server. Check your connection and try again.');
+        }
+      } finally {
+        if (!cancelled) setAuthReady(true);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!authReady) return;
+    if (serviceRef.current.isApi && !user) { setLoading(false); return; }
     refresh();
     refreshHealth();
-  }, [refresh, refreshHealth]);
+  }, [authReady, user, refresh, refreshHealth]);
 
   // Keep theme in sync with settings and OS preference
   useEffect(() => {
@@ -94,7 +175,7 @@ export default function App() {
       const health = await checkApiHealth();
       setApiHealth(health);
       if (!health) {
-        notify('Express API is not running. Start `npm run dev:server` first.', 'error');
+        notify('Server API is not reachable. Start it locally or set VITE_API_URL to your deployed API.', 'error');
         return;
       }
     }
@@ -102,9 +183,90 @@ export default function App() {
     setSettings(next);
     if (patch.storageMode) {
       serviceRef.current.setMode(patch.storageMode);
+      setAuthError('');
+      setLoading(true);
+      if (patch.storageMode === 'local') {
+        setAuthReady(true);
+        await refresh();
+      } else {
+        const token = getAuthToken();
+        if (!token) {
+          setUser(null);
+          setAuthReady(true);
+          setLoading(false);
+        } else {
+          try {
+            const me = await fetchCurrentUser();
+            setUser(me);
+            setAuthReady(true);
+          } catch (err) {
+            handleAuthExpired(err instanceof AuthError ? err.message : 'Please sign in.');
+          }
+        }
+      }
+    }
+  }
+
+  async function handleLogin(credentials) {
+    setAuthBusy(true);
+    setAuthError('');
+    try {
+      const data = await loginAccount(credentials);
+      saveSettings({ storageMode: 'api' });
+      setSettings(getSettings());
+      serviceRef.current.setMode('api');
+      setUser(data.user);
+      setAuthReady(true);
       setLoading(true);
       await refresh();
+      notify(`Welcome back, ${data.user.name.split(' ')[0] || 'there'}!`, 'success');
+    } catch (err) {
+      setAuthError(err.message || 'Could not sign in.');
+    } finally {
+      setAuthBusy(false);
     }
+  }
+
+  async function handleRegister(payload) {
+    setAuthBusy(true);
+    setAuthError('');
+    try {
+      const data = await registerAccount(payload);
+      saveSettings({ storageMode: 'api' });
+      setSettings(getSettings());
+      serviceRef.current.setMode('api');
+      setUser(data.user);
+      setAuthReady(true);
+      setLoading(true);
+      await refresh();
+      notify('Account created. Your data will sync to your profile.', 'success');
+    } catch (err) {
+      setAuthError(err.message || 'Could not create account.');
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function handleLogout() {
+    await logoutAccount();
+    setUser(null);
+    setTransactions([]);
+    setBudgets({});
+    setCategories(DEFAULT_CATEGORIES);
+    setRecurring([]);
+    setAuthError('');
+    notify('Signed out.', 'success');
+  }
+
+  async function handleUseLocalMode() {
+    saveSettings({ storageMode: 'local' });
+    setSettings(getSettings());
+    serviceRef.current.setMode('local');
+    setUser(null);
+    setAuthError('');
+    setAuthReady(true);
+    setLoading(true);
+    await refresh();
   }
 
   async function handleSaveTransaction(data) {
@@ -119,7 +281,7 @@ export default function App() {
       }
       await refresh();
     } catch (err) {
-      notify(err.message || 'Could not save transaction', 'error');
+      handleActionError(err);
       throw err;
     }
   }
@@ -130,7 +292,7 @@ export default function App() {
       notify('Transaction deleted', 'success');
       await refresh();
     } catch (err) {
-      notify(err.message || 'Could not delete transaction', 'error');
+      handleActionError(err);
     }
   }
 
@@ -140,7 +302,7 @@ export default function App() {
       notify(`Budget for ${category} saved`, 'success');
       await refresh();
     } catch (err) {
-      notify(err.message || 'Could not save budget', 'error');
+      handleActionError(err);
       throw err;
     }
   }
@@ -151,7 +313,7 @@ export default function App() {
       notify(`Budget for ${category} removed`, 'success');
       await refresh();
     } catch (err) {
-      notify(err.message || 'Could not remove budget', 'error');
+      handleActionError(err);
     }
   }
 
@@ -161,7 +323,7 @@ export default function App() {
       notify(`Category "${data.name}" added`, 'success');
       await refresh();
     } catch (err) {
-      notify(err.message || 'Could not add category', 'error');
+      handleActionError(err);
       throw err;
     }
   }
@@ -172,7 +334,7 @@ export default function App() {
       notify(`Recurring ${data.type} added`, 'success');
       await refresh();
     } catch (err) {
-      notify(err.message || 'Could not add recurring rule', 'error');
+      handleActionError(err);
       throw err;
     }
   }
@@ -183,7 +345,7 @@ export default function App() {
       notify('Recurring rule removed', 'success');
       await refresh();
     } catch (err) {
-      notify(err.message || 'Could not remove recurring rule', 'error');
+      handleActionError(err);
     }
   }
 
@@ -211,14 +373,14 @@ export default function App() {
       await refresh();
       notify(`Imported ${parsed.length} transactions${skipped ? ` (${skipped} rows skipped)` : ''}`, 'success');
     } catch (err) {
-      notify(`Import failed: ${err.message}`, 'error');
+      handleActionError(err);
     }
   }
 
   function handleExportJSON() {
     downloadFile(
       `fintrack-backup-${currentMonth()}.json`,
-      JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), transactions, budgets, categories }, null, 2),
+      JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), transactions, budgets, categories, recurring }, null, 2),
       'application/json'
     );
     notify('JSON backup exported', 'success');
@@ -237,7 +399,7 @@ export default function App() {
       await refresh();
       notify(`Restored ${data.transactions.length} transactions`, 'success');
     } catch (err) {
-      notify(`Restore failed: ${err.message}`, 'error');
+      handleActionError(err);
     }
   }
 
@@ -249,7 +411,7 @@ export default function App() {
       await refresh();
       notify('Sample data loaded', 'success');
     } catch (err) {
-      notify(err.message || 'Could not load sample data', 'error');
+      handleActionError(err);
     }
   }
 
@@ -260,8 +422,36 @@ export default function App() {
       await refresh();
       notify('All data cleared', 'success');
     } catch (err) {
-      notify(err.message || 'Could not clear data', 'error');
+      handleActionError(err);
     }
+  }
+
+  if (!authReady) {
+    return (
+      <div className="app-shell auth-loading">
+        <div className="loading-state"><div className="spinner" /><p>Loading…</p></div>
+      </div>
+    );
+  }
+
+  if (settings.storageMode === 'api' && !user) {
+    return (
+      <div className="app-shell auth-page">
+        <AuthView
+          onLogin={handleLogin}
+          onRegister={handleRegister}
+          onUseLocal={handleUseLocalMode}
+          error={authError}
+          busy={authBusy}
+        />
+        {toast && (
+          <div className={`toast ${toast.tone}`} role="status" aria-live="polite">
+            <Icon name={toast.tone === 'error' ? 'alert' : 'check'} size={16} />
+            <span>{toast.message}</span>
+          </div>
+        )}
+      </div>
+    );
   }
 
   return (
@@ -295,6 +485,13 @@ export default function App() {
             </div>
           </div>
           <div className="topbar-right">
+            {settings.storageMode === 'api' && user && (
+              <div className="user-chip" title={user.email}>
+                <span className="user-avatar">{(user.name || user.email || '?').slice(0, 1).toUpperCase()}</span>
+                <span className="user-name">{user.name.split(' ')[0]}</span>
+                <button type="button" className="link-btn" onClick={handleLogout}>Sign out</button>
+              </div>
+            )}
             <button
               type="button"
               className="icon-btn"
@@ -354,7 +551,9 @@ export default function App() {
               {activeView === 'settings' && (
                 <SettingsView
                   settings={settings}
+                  user={user}
                   onUpdateSettings={updateSettings}
+                  onSignOut={handleLogout}
                   apiHealth={apiHealth}
                   onRefreshHealth={refreshHealth}
                   onExportCSV={handleExportCSV}

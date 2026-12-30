@@ -17,6 +17,7 @@ export function createApp(store) {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '2mb' }));
   app.use('/api', createApi(store));
+  app.use('/api', (_req, res) => res.status(404).json({ error: 'API route not found' }));
 
   // In production, serve the built React app from client/dist
   const distDir = path.join(root, 'client', 'dist');

@@ -12,7 +12,9 @@ services:
         value: production
       - key: PORT
         value: 10000
+      - key: JWT_SECRET
+        sync: false # Render will prompt you to generate/enter a secret (openssl rand -hex 32)
       - key: CORS_ORIGIN
-        value: https://fintrack.onrender.com
+        sync: false # e.g. https://fintrack.onrender.com (plus your GitHub Pages URL if used)
       # Optional: add DB_HOST / DB_PORT / DB_USER / DB_PASSWORD / DB_NAME
-      # to persist data in MySQL instead of the ephemeral JSON file store.
+      # to persist account data in MySQL instead of the ephemeral JSON file store.

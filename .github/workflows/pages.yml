@@ -33,6 +33,9 @@ jobs:
         run: npm --prefix client run build
         env:
           VITE_BASE: /Finance-mangement/
+          # Set a repository variable VITE_API_URL to your Render API URL
+          # (e.g. https://fintrack.onrender.com) to enable profile sign-in on Pages.
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

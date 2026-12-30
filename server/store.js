@@ -109,15 +109,19 @@ function filterTransactions(list, filters = {}) {
   return result.sort((a, b) => (b.date === a.date ? b.createdAt.localeCompare(a.createdAt) : b.date.localeCompare(a.date)));
 }
 
+function emptyUserState() {
+  return {
+    transactions: [],
+    budgets: {},
+    categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
+    recurring: [],
+  };
+}
+
 export class JsonStore {
   constructor() {
     this.driver = 'json';
-    this.state = {
-      transactions: [],
-      budgets: {},
-      categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
-      recurring: [],
-    };
+    this.state = { users: [], userData: {} };
     this.loaded = false;
   }
 
@@ -126,14 +130,15 @@ export class JsonStore {
     try {
       const text = await fs.readFile(DATA_FILE, 'utf8');
       const parsed = JSON.parse(text);
-      this.state = {
-        transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
-        budgets: parsed.budgets && typeof parsed.budgets === 'object' ? parsed.budgets : {},
-        categories: Array.isArray(parsed.categories) && parsed.categories.length
-          ? parsed.categories
-          : DEFAULT_CATEGORIES.map((c) => ({ ...c })),
-        recurring: Array.isArray(parsed.recurring) ? parsed.recurring : [],
-      };
+      // Migrate legacy single-user shape to multi-user shape.
+      if (!Array.isArray(parsed.users)) {
+        this.state = { users: [], userData: {} };
+      } else {
+        this.state = {
+          users: Array.isArray(parsed.users) ? parsed.users : [],
+          userData: parsed.userData && typeof parsed.userData === 'object' ? parsed.userData : {},
+        };
+      }
     } catch (err) {
       if (err.code !== 'ENOENT') console.error('[store] Could not read data.json:', err.message);
     }
@@ -147,123 +152,150 @@ export class JsonStore {
     await fs.rename(tmp, DATA_FILE);
   }
 
-  async listTransactions(filters) {
-    await this.load();
-    return filterTransactions(this.state.transactions, filters);
+  ensureUserData(userId) {
+    if (!this.state.userData[userId]) this.state.userData[userId] = emptyUserState();
+    return this.state.userData[userId];
   }
 
-  async getTransaction(id) {
+  // ---- Users ----
+  async findUserByEmail(email) {
     await this.load();
-    return this.state.transactions.find((t) => t.id === id) || null;
+    const normalized = String(email).trim().toLowerCase();
+    return this.state.users.find((u) => u.email === normalized) || null;
   }
 
-  async createTransaction(payload) {
+  async getUserById(id) {
     await this.load();
-    const data = validateTransaction(payload);
-    const tx = {
+    return this.state.users.find((u) => u.id === id) || null;
+  }
+
+  async createUser({ name, email, passwordHash }) {
+    await this.load();
+    const user = {
       id: crypto.randomUUID(),
-      ...data,
+      name: String(name).trim(),
+      email: String(email).trim().toLowerCase(),
+      passwordHash,
       createdAt: new Date().toISOString(),
     };
-    this.state.transactions.push(tx);
+    this.state.users.push(user);
+    this.ensureUserData(user.id);
     await this.save();
-    return tx;
+    return user;
   }
 
-  async updateTransaction(id, payload) {
-    await this.load();
-    const index = this.state.transactions.findIndex((t) => t.id === id);
-    if (index === -1) return null;
-    const data = validateTransaction(payload, true);
-    const updated = { ...this.state.transactions[index], ...data };
-    this.state.transactions[index] = updated;
-    await this.save();
-    return updated;
-  }
-
-  async deleteTransaction(id) {
-    await this.load();
-    const before = this.state.transactions.length;
-    this.state.transactions = this.state.transactions.filter((t) => t.id !== id);
-    if (this.state.transactions.length === before) return false;
-    await this.save();
-    return true;
-  }
-
-  async listBudgets() {
-    await this.load();
-    return { ...this.state.budgets };
-  }
-
-  async setBudget(category, payload) {
-    await this.load();
-    if (typeof category !== 'string' || !category.trim()) throw new ValidationError('category is required');
-    const amount = validateBudget(payload);
-    const name = category.trim();
-    this.state.budgets[name] = amount;
-    await this.save();
-    return { category: name, amount };
-  }
-
-  async deleteBudget(category) {
-    await this.load();
-    if (!(category in this.state.budgets)) return false;
-    delete this.state.budgets[category];
-    await this.save();
-    return true;
-  }
-
-  async listCategories() {
-    await this.load();
-    return [...this.state.categories];
-  }
-
-  async createCategory(payload) {
-    await this.load();
-    const name = String(payload?.name || '').trim();
-    const type = payload?.type;
-    const color = String(payload?.color || '#64748b').trim();
-    if (!name || name.length > 64) throw new ValidationError('name is required (max 64 characters)');
-    if (type !== 'income' && type !== 'expense') throw new ValidationError('type must be "income" or "expense"');
-    if (this.state.categories.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
-      throw new ValidationError('category already exists');
-    }
-    const category = { name, type, color: /^#[0-9a-f]{6}$/i.test(color) ? color : '#64748b' };
-    this.state.categories.push(category);
-    await this.save();
-    return category;
-  }
-
-  async deleteCategory(name) {
-    await this.load();
-    const before = this.state.categories.length;
-    this.state.categories = this.state.categories.filter((c) => c.name !== name);
-    if (this.state.categories.length === before) return false;
-    delete this.state.budgets[name];
-    await this.save();
-    return true;
-  }
-
-  async listRecurring() {
-    await this.load();
-    return [...this.state.recurring].sort((a, b) => a.day - b.day);
-  }
-
-  async createRecurring(payload) {
-    await this.load();
-    const rule = { id: crypto.randomUUID(), ...validateRecurring(payload), createdAt: new Date().toISOString() };
-    this.state.recurring.push(rule);
-    await this.save();
-    return rule;
-  }
-
-  async deleteRecurring(id) {
-    await this.load();
-    const before = this.state.recurring.length;
-    this.state.recurring = this.state.recurring.filter((r) => r.id !== id);
-    if (this.state.recurring.length === before) return false;
-    await this.save();
-    return true;
+  // ---- Per-user data ----
+  forUser(userId) {
+    const store = this;
+    return {
+      async listTransactions(filters) {
+        await store.load();
+        return filterTransactions(store.ensureUserData(userId).transactions, filters);
+      },
+      async getTransaction(id) {
+        await store.load();
+        return store.ensureUserData(userId).transactions.find((t) => t.id === id) || null;
+      },
+      async createTransaction(payload) {
+        await store.load();
+        const data = validateTransaction(payload);
+        const tx = { id: crypto.randomUUID(), ...data, createdAt: new Date().toISOString() };
+        store.ensureUserData(userId).transactions.push(tx);
+        await store.save();
+        return tx;
+      },
+      async updateTransaction(id, payload) {
+        await store.load();
+        const list = store.ensureUserData(userId).transactions;
+        const index = list.findIndex((t) => t.id === id);
+        if (index === -1) return null;
+        const data = validateTransaction(payload, true);
+        const updated = { ...list[index], ...data };
+        list[index] = updated;
+        await store.save();
+        return updated;
+      },
+      async deleteTransaction(id) {
+        await store.load();
+        const bucket = store.ensureUserData(userId);
+        const before = bucket.transactions.length;
+        bucket.transactions = bucket.transactions.filter((t) => t.id !== id);
+        if (bucket.transactions.length === before) return false;
+        await store.save();
+        return true;
+      },
+      async listBudgets() {
+        await store.load();
+        return { ...store.ensureUserData(userId).budgets };
+      },
+      async setBudget(category, payload) {
+        await store.load();
+        if (typeof category !== 'string' || !category.trim()) throw new ValidationError('category is required');
+        const amount = validateBudget(payload);
+        const name = category.trim();
+        store.ensureUserData(userId).budgets[name] = amount;
+        await store.save();
+        return { category: name, amount };
+      },
+      async deleteBudget(category) {
+        await store.load();
+        const budgets = store.ensureUserData(userId).budgets;
+        if (!(category in budgets)) return false;
+        delete budgets[category];
+        await store.save();
+        return true;
+      },
+      async listCategories() {
+        await store.load();
+        return [...store.ensureUserData(userId).categories];
+      },
+      async createCategory(payload) {
+        await store.load();
+        const bucket = store.ensureUserData(userId);
+        const name = String(payload?.name || '').trim();
+        const type = payload?.type;
+        const color = String(payload?.color || '#64748b').trim();
+        if (!name || name.length > 64) throw new ValidationError('name is required (max 64 characters)');
+        if (type !== 'income' && type !== 'expense') throw new ValidationError('type must be "income" or "expense"');
+        if (bucket.categories.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
+          throw new ValidationError('category already exists');
+        }
+        const category = { name, type, color: /^#[0-9a-f]{6}$/i.test(color) ? color : '#64748b' };
+        bucket.categories.push(category);
+        await store.save();
+        return category;
+      },
+      async deleteCategory(name) {
+        await store.load();
+        const bucket = store.ensureUserData(userId);
+        const before = bucket.categories.length;
+        bucket.categories = bucket.categories.filter((c) => c.name !== name);
+        if (bucket.categories.length === before) return false;
+        delete bucket.budgets[name];
+        await store.save();
+        return true;
+      },
+      async listRecurring() {
+        await store.load();
+        return [...store.ensureUserData(userId).recurring].sort((a, b) => a.day - b.day);
+      },
+      async createRecurring(payload) {
+        await store.load();
+        const rule = { id: crypto.randomUUID(), ...validateRecurring(payload), createdAt: new Date().toISOString() };
+        store.ensureUserData(userId).recurring.push(rule);
+        await store.save();
+        return rule;
+      },
+      async deleteRecurring(id) {
+        await store.load();
+        const bucket = store.ensureUserData(userId);
+        const before = bucket.recurring.length;
+        bucket.recurring = bucket.recurring.filter((r) => r.id !== id);
+        if (bucket.recurring.length === before) return false;
+        await store.save();
+        return true;
+      },
+    };
   }
 }
 
@@ -284,167 +316,194 @@ export class MySQLStore {
       for (const stmt of statements) {
         await connection.query(stmt);
       }
+    } finally {
+      connection.release();
+    }
+  }
+
+  async findUserByEmail(email) {
+    const normalized = String(email).trim().toLowerCase();
+    const [rows] = await this.pool.query(
+      `SELECT id, name, email, password_hash AS passwordHash, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000Z') AS createdAt
+       FROM users WHERE email = ?`,
+      [normalized]
+    );
+    return rows[0] || null;
+  }
+
+  async getUserById(id) {
+    const [rows] = await this.pool.query(
+      `SELECT id, name, email, password_hash AS passwordHash, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000Z') AS createdAt
+       FROM users WHERE id = ?`,
+      [id]
+    );
+    return rows[0] || null;
+  }
+
+  async createUser({ name, email, passwordHash }) {
+    const id = crypto.randomUUID();
+    const normalizedEmail = String(email).trim().toLowerCase();
+    await this.pool.query(
+      'INSERT INTO users (id, name, email, password_hash) VALUES (?, ?, ?, ?)',
+      [id, String(name).trim(), normalizedEmail, passwordHash]
+    );
+    const connection = await this.pool.getConnection();
+    try {
       for (const c of DEFAULT_CATEGORIES) {
         await connection.query(
-          'INSERT IGNORE INTO categories (name, type, color) VALUES (?, ?, ?)',
-          [c.name, c.type, c.color]
+          'INSERT IGNORE INTO categories (user_id, name, type, color) VALUES (?, ?, ?, ?)',
+          [id, c.name, c.type, c.color]
         );
       }
     } finally {
       connection.release();
     }
+    return this.getUserById(id);
   }
 
-  async listTransactions(filters = {}) {
-    const where = [];
-    const params = [];
-    if (filters.type) { where.push('type = ?'); params.push(filters.type); }
-    if (filters.category) { where.push('category = ?'); params.push(filters.category); }
-    if (filters.from) { where.push('transaction_date >= ?'); params.push(filters.from); }
-    if (filters.to) { where.push('transaction_date <= ?'); params.push(filters.to); }
-    if (filters.q) {
-      where.push('(category LIKE ? OR note LIKE ? OR CAST(amount AS CHAR) LIKE ?)');
-      const like = `%${filters.q}%`;
-      params.push(like, like, like);
-    }
-    const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
-    const [rows] = await this.pool.query(
-      `SELECT id, type, amount, category, DATE_FORMAT(transaction_date, '%Y-%m-%d') AS date, note,
-              DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.%fZ') AS createdAt
-       FROM transactions ${clause} ORDER BY transaction_date DESC, created_at DESC`,
-      params
-    );
-    return rows.map((r) => ({ ...r, amount: Number(r.amount) }));
-  }
-
-  async getTransaction(id) {
-    const [rows] = await this.pool.query(
-      `SELECT id, type, amount, category, DATE_FORMAT(transaction_date, '%Y-%m-%d') AS date, note,
-              DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.%fZ') AS createdAt
-       FROM transactions WHERE id = ?`,
-      [id]
-    );
-    return rows[0] ? { ...rows[0], amount: Number(rows[0].amount) } : null;
-  }
-
-  async createTransaction(payload) {
-    const data = validateTransaction(payload);
-    const id = crypto.randomUUID();
-    await this.pool.query(
-      'INSERT INTO transactions (id, type, amount, category, transaction_date, note) VALUES (?, ?, ?, ?, ?, ?)',
-      [id, data.type, data.amount, data.category, data.date, data.note]
-    );
-    return this.getTransaction(id);
-  }
-
-  async updateTransaction(id, payload) {
-    const data = validateTransaction(payload, true);
-    const fields = [];
-    const params = [];
-    if (data.type !== undefined) { fields.push('type = ?'); params.push(data.type); }
-    if (data.amount !== undefined) { fields.push('amount = ?'); params.push(data.amount); }
-    if (data.category !== undefined) { fields.push('category = ?'); params.push(data.category); }
-    if (data.date !== undefined) { fields.push('transaction_date = ?'); params.push(data.date); }
-    if (data.note !== undefined) { fields.push('note = ?'); params.push(data.note); }
-    if (!fields.length) return this.getTransaction(id);
-    const [result] = await this.pool.query(
-      `UPDATE transactions SET ${fields.join(', ')} WHERE id = ?`,
-      [...params, id]
-    );
-    return result.affectedRows ? this.getTransaction(id) : null;
-  }
-
-  async deleteTransaction(id) {
-    const [result] = await this.pool.query('DELETE FROM transactions WHERE id = ?', [id]);
-    return result.affectedRows > 0;
-  }
-
-  async listBudgets() {
-    const [rows] = await this.pool.query('SELECT category, amount FROM budgets');
-    return Object.fromEntries(rows.map((r) => [r.category, Number(r.amount)]));
-  }
-
-  async setBudget(category, payload) {
-    if (typeof category !== 'string' || !category.trim()) throw new ValidationError('category is required');
-    const amount = validateBudget(payload);
-    const name = category.trim();
-    await this.pool.query(
-      'INSERT INTO budgets (category, amount) VALUES (?, ?) ON DUPLICATE KEY UPDATE amount = VALUES(amount)',
-      [name, amount]
-    );
-    return { category: name, amount };
-  }
-
-  async deleteBudget(category) {
-    const [result] = await this.pool.query('DELETE FROM budgets WHERE category = ?', [category]);
-    return result.affectedRows > 0;
-  }
-
-  async listCategories() {
-    const [rows] = await this.pool.query('SELECT name, type, color FROM categories ORDER BY type, name');
-    return rows;
-  }
-
-  async createCategory(payload) {
-    const name = String(payload?.name || '').trim();
-    const type = payload?.type;
-    const color = String(payload?.color || '#64748b').trim();
-    if (!name || name.length > 64) throw new ValidationError('name is required (max 64 characters)');
-    if (type !== 'income' && type !== 'expense') throw new ValidationError('type must be "income" or "expense"');
-    const safeColor = /^#[0-9a-f]{6}$/i.test(color) ? color : '#64748b';
-    try {
-      await this.pool.query('INSERT INTO categories (name, type, color) VALUES (?, ?, ?)', [name, type, safeColor]);
-    } catch (err) {
-      if (err.code === 'ER_DUP_ENTRY') throw new ValidationError('category already exists');
-      throw err;
-    }
-    return { name, type, color: safeColor };
-  }
-
-  async deleteCategory(name) {
-    const connection = await this.pool.getConnection();
-    try {
-      await connection.beginTransaction();
-      await connection.query('DELETE FROM budgets WHERE category = ?', [name]);
-      const [result] = await connection.query('DELETE FROM categories WHERE name = ?', [name]);
-      await connection.commit();
-      return result.affectedRows > 0;
-    } catch (err) {
-      await connection.rollback();
-      throw err;
-    } finally {
-      connection.release();
-    }
-  }
-
-  async listRecurring() {
-    const [rows] = await this.pool.query(
-      `SELECT id, type, amount, category, day, note,
-              DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000Z') AS createdAt
-       FROM recurring_rules ORDER BY day, created_at`
-    );
-    return rows.map((r) => ({ ...r, amount: Number(r.amount), day: Number(r.day) }));
-  }
-
-  async createRecurring(payload) {
-    const data = validateRecurring(payload);
-    const id = crypto.randomUUID();
-    await this.pool.query(
-      'INSERT INTO recurring_rules (id, type, amount, category, day, note) VALUES (?, ?, ?, ?, ?, ?)',
-      [id, data.type, data.amount, data.category, data.day, data.note]
-    );
-    const [rows] = await this.pool.query(
-      `SELECT id, type, amount, category, day, note,
-              DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000Z') AS createdAt
-       FROM recurring_rules WHERE id = ?`,
-      [id]
-    );
-    return { ...rows[0], amount: Number(rows[0].amount), day: Number(rows[0].day) };
-  }
-
-  async deleteRecurring(id) {
-    const [result] = await this.pool.query('DELETE FROM recurring_rules WHERE id = ?', [id]);
-    return result.affectedRows > 0;
+  forUser(userId) {
+    const pool = this.pool;
+    return {
+      async listTransactions(filters = {}) {
+        const where = ['user_id = ?'];
+        const params = [userId];
+        if (filters.type) { where.push('type = ?'); params.push(filters.type); }
+        if (filters.category) { where.push('category = ?'); params.push(filters.category); }
+        if (filters.from) { where.push('transaction_date >= ?'); params.push(filters.from); }
+        if (filters.to) { where.push('transaction_date <= ?'); params.push(filters.to); }
+        if (filters.q) {
+          where.push('(category LIKE ? OR note LIKE ? OR CAST(amount AS CHAR) LIKE ?)');
+          const like = `%${filters.q}%`;
+          params.push(like, like, like);
+        }
+        const clause = `WHERE ${where.join(' AND ')}`;
+        const [rows] = await pool.query(
+          `SELECT id, type, amount, category, DATE_FORMAT(transaction_date, '%Y-%m-%d') AS date, note,
+                  DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.%fZ') AS createdAt
+           FROM transactions ${clause} ORDER BY transaction_date DESC, created_at DESC`,
+          params
+        );
+        return rows.map((r) => ({ ...r, amount: Number(r.amount) }));
+      },
+      async getTransaction(id) {
+        const [rows] = await pool.query(
+          `SELECT id, type, amount, category, DATE_FORMAT(transaction_date, '%Y-%m-%d') AS date, note,
+                  DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.%fZ') AS createdAt
+           FROM transactions WHERE id = ? AND user_id = ?`,
+          [id, userId]
+        );
+        return rows[0] ? { ...rows[0], amount: Number(rows[0].amount) } : null;
+      },
+      async createTransaction(payload) {
+        const data = validateTransaction(payload);
+        const id = crypto.randomUUID();
+        await pool.query(
+          'INSERT INTO transactions (id, user_id, type, amount, category, transaction_date, note) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [id, userId, data.type, data.amount, data.category, data.date, data.note]
+        );
+        return this.getTransaction(id);
+      },
+      async updateTransaction(id, payload) {
+        const data = validateTransaction(payload, true);
+        const fields = [];
+        const params = [];
+        if (data.type !== undefined) { fields.push('type = ?'); params.push(data.type); }
+        if (data.amount !== undefined) { fields.push('amount = ?'); params.push(data.amount); }
+        if (data.category !== undefined) { fields.push('category = ?'); params.push(data.category); }
+        if (data.date !== undefined) { fields.push('transaction_date = ?'); params.push(data.date); }
+        if (data.note !== undefined) { fields.push('note = ?'); params.push(data.note); }
+        if (!fields.length) return this.getTransaction(id);
+        const [result] = await pool.query(
+          `UPDATE transactions SET ${fields.join(', ')} WHERE id = ? AND user_id = ?`,
+          [...params, id, userId]
+        );
+        return result.affectedRows ? this.getTransaction(id) : null;
+      },
+      async deleteTransaction(id) {
+        const [result] = await pool.query('DELETE FROM transactions WHERE id = ? AND user_id = ?', [id, userId]);
+        return result.affectedRows > 0;
+      },
+      async listBudgets() {
+        const [rows] = await pool.query('SELECT category, amount FROM budgets WHERE user_id = ?', [userId]);
+        return Object.fromEntries(rows.map((r) => [r.category, Number(r.amount)]));
+      },
+      async setBudget(category, payload) {
+        if (typeof category !== 'string' || !category.trim()) throw new ValidationError('category is required');
+        const amount = validateBudget(payload);
+        const name = category.trim();
+        await pool.query(
+          'INSERT INTO budgets (user_id, category, amount) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE amount = VALUES(amount)',
+          [userId, name, amount]
+        );
+        return { category: name, amount };
+      },
+      async deleteBudget(category) {
+        const [result] = await pool.query('DELETE FROM budgets WHERE category = ? AND user_id = ?', [category, userId]);
+        return result.affectedRows > 0;
+      },
+      async listCategories() {
+        const [rows] = await pool.query('SELECT name, type, color FROM categories WHERE user_id = ? ORDER BY type, name', [userId]);
+        return rows;
+      },
+      async createCategory(payload) {
+        const name = String(payload?.name || '').trim();
+        const type = payload?.type;
+        const color = String(payload?.color || '#64748b').trim();
+        if (!name || name.length > 64) throw new ValidationError('name is required (max 64 characters)');
+        if (type !== 'income' && type !== 'expense') throw new ValidationError('type must be "income" or "expense"');
+        const safeColor = /^#[0-9a-f]{6}$/i.test(color) ? color : '#64748b';
+        try {
+          await pool.query('INSERT INTO categories (user_id, name, type, color) VALUES (?, ?, ?, ?)', [userId, name, type, safeColor]);
+        } catch (err) {
+          if (err.code === 'ER_DUP_ENTRY') throw new ValidationError('category already exists');
+          throw err;
+        }
+        return { name, type, color: safeColor };
+      },
+      async deleteCategory(name) {
+        const connection = await pool.getConnection();
+        try {
+          await connection.beginTransaction();
+          await connection.query('DELETE FROM budgets WHERE category = ? AND user_id = ?', [name, userId]);
+          const [result] = await connection.query('DELETE FROM categories WHERE name = ? AND user_id = ?', [name, userId]);
+          await connection.commit();
+          return result.affectedRows > 0;
+        } catch (err) {
+          await connection.rollback();
+          throw err;
+        } finally {
+          connection.release();
+        }
+      },
+      async listRecurring() {
+        const [rows] = await pool.query(
+          `SELECT id, type, amount, category, day, note,
+                  DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000Z') AS createdAt
+           FROM recurring_rules WHERE user_id = ? ORDER BY day, created_at`,
+          [userId]
+        );
+        return rows.map((r) => ({ ...r, amount: Number(r.amount), day: Number(r.day) }));
+      },
+      async createRecurring(payload) {
+        const data = validateRecurring(payload);
+        const id = crypto.randomUUID();
+        await pool.query(
+          'INSERT INTO recurring_rules (id, user_id, type, amount, category, day, note) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [id, userId, data.type, data.amount, data.category, data.day, data.note]
+        );
+        const [rows] = await pool.query(
+          `SELECT id, type, amount, category, day, note,
+                  DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000Z') AS createdAt
+           FROM recurring_rules WHERE id = ? AND user_id = ?`,
+          [id, userId]
+        );
+        return { ...rows[0], amount: Number(rows[0].amount), day: Number(rows[0].day) };
+      },
+      async deleteRecurring(id) {
+        const [result] = await pool.query('DELETE FROM recurring_rules WHERE id = ? AND user_id = ?', [id, userId]);
+        return result.affectedRows > 0;
+      },
+    };
   }
 }
 

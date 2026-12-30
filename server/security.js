@@ -32,7 +32,7 @@ export function securityMiddleware() {
         return callback(new Error('Origin not allowed by CORS'));
       },
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type'],
+      allowedHeaders: ['Content-Type', 'Authorization'],
       maxAge: 600,
     }),
     rateLimit({

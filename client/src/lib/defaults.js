@@ -4,6 +4,8 @@ export const STORAGE_KEYS = {
   categories: 'fintrack.categories.v1',
   recurring: 'fintrack.recurring.v1',
   settings: 'fintrack.settings.v1',
+  authToken: 'fintrack.auth.token.v1',
+  authUser: 'fintrack.auth.user.v1',
 };
 
 export const DEFAULT_CATEGORIES = [

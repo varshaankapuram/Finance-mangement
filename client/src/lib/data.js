@@ -28,16 +28,51 @@ export function saveSettings(patch) {
   return next;
 }
 
-async function apiRequest(path, options = {}) {
+export function getAuthToken() {
+  return localStorage.getItem(STORAGE_KEYS.authToken) || '';
+}
+
+export function setAuthToken(token) {
+  if (token) localStorage.setItem(STORAGE_KEYS.authToken, token);
+  else localStorage.removeItem(STORAGE_KEYS.authToken);
+}
+
+export function clearAuthSession() {
+  localStorage.removeItem(STORAGE_KEYS.authToken);
+  localStorage.removeItem(STORAGE_KEYS.authUser);
+}
+
+export function getCachedUser() {
+  return readJSON(STORAGE_KEYS.authUser, null);
+}
+
+export function setCachedUser(user) {
+  if (user) writeJSON(STORAGE_KEYS.authUser, user);
+  else localStorage.removeItem(STORAGE_KEYS.authUser);
+}
+
+export class AuthError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'AuthError';
+    this.status = 401;
+  }
+}
+
+async function apiRequest(path, options = {}, token = getAuthToken()) {
   const base = import.meta.env.VITE_API_URL || '';
   let response;
   try {
     response = await fetch(`${base}/api${path}`, {
       ...options,
-      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(options.headers || {}),
+      },
     });
   } catch {
-    throw new Error('Cannot reach the Express server. Start it with `npm run dev:server` or switch to Local storage.');
+    throw new Error('Cannot reach the server. Check your connection or the API URL, then try again.');
   }
   if (response.status === 204) return null;
   let body = null;
@@ -45,6 +80,9 @@ async function apiRequest(path, options = {}) {
     body = await response.json();
   } catch {
     body = null;
+  }
+  if (response.status === 401) {
+    throw new AuthError(body?.error || 'Session expired. Please sign in again.');
   }
   if (!response.ok) {
     throw new Error(body?.error || `Request failed (${response.status})`);
@@ -58,6 +96,44 @@ export async function checkApiHealth() {
     return health?.ok ? health : null;
   } catch {
     return null;
+  }
+}
+
+export async function registerAccount(payload) {
+  const data = await apiRequest('/auth/register', { method: 'POST', body: JSON.stringify(payload) }, '');
+  setAuthToken(data.token);
+  setCachedUser(data.user);
+  return data;
+}
+
+export async function loginAccount(payload) {
+  const data = await apiRequest('/auth/login', { method: 'POST', body: JSON.stringify(payload) }, '');
+  setAuthToken(data.token);
+  setCachedUser(data.user);
+  return data;
+}
+
+export async function fetchCurrentUser() {
+  const token = getAuthToken();
+  if (!token) return null;
+  try {
+    const data = await apiRequest('/auth/me', {}, token);
+    setCachedUser(data.user);
+    return data.user;
+  } catch (err) {
+    if (err instanceof AuthError) clearAuthSession();
+    throw err;
+  }
+}
+
+export async function logoutAccount() {
+  const token = getAuthToken();
+  try {
+    if (token) await apiRequest('/auth/logout', { method: 'POST' }, token);
+  } catch {
+    // Ignore network/logout errors; local session is cleared below.
+  } finally {
+    clearAuthSession();
   }
 }
 
