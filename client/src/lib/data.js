@@ -77,21 +77,24 @@ export class DataService {
 
   async loadAll() {
     if (this.isApi) {
-      const [txRes, budgetRes, catRes] = await Promise.all([
+      const [txRes, budgetRes, catRes, recRes] = await Promise.all([
         apiRequest('/transactions'),
         apiRequest('/budgets'),
         apiRequest('/categories'),
+        apiRequest('/recurring'),
       ]);
       return {
         transactions: txRes.transactions,
         budgets: budgetRes.budgets,
         categories: catRes.categories.length ? catRes.categories : DEFAULT_CATEGORIES,
+        recurring: recRes.recurring,
       };
     }
     return {
       transactions: readJSON(STORAGE_KEYS.transactions, []),
       budgets: readJSON(STORAGE_KEYS.budgets, {}),
       categories: readJSON(STORAGE_KEYS.categories, DEFAULT_CATEGORIES),
+      recurring: readJSON(STORAGE_KEYS.recurring, []),
     };
   }
 
@@ -170,7 +173,29 @@ export class DataService {
     return data;
   }
 
-  async replaceAll({ transactions, budgets }) {
+  async createRecurring(data) {
+    const payload = {
+      type: data.type,
+      amount: Number(data.amount),
+      category: data.category,
+      day: Number(data.day),
+      note: data.note || '',
+    };
+    if (this.isApi) return (await apiRequest('/recurring', { method: 'POST', body: JSON.stringify(payload) })).recurring;
+    const rule = { id: uid(), ...payload, createdAt: new Date().toISOString() };
+    const list = readJSON(STORAGE_KEYS.recurring, []);
+    writeJSON(STORAGE_KEYS.recurring, [...list, rule]);
+    return rule;
+  }
+
+  async deleteRecurring(id) {
+    if (this.isApi) return apiRequest(`/recurring/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const list = readJSON(STORAGE_KEYS.recurring, []);
+    writeJSON(STORAGE_KEYS.recurring, list.filter((r) => r.id !== id));
+    return null;
+  }
+
+  async replaceAll({ transactions, budgets, recurring }) {
     if (this.isApi) {
       // Remove existing transactions then insert the imported set
       const existing = await apiRequest('/transactions');
@@ -195,13 +220,27 @@ export class DataService {
           method: 'PUT', body: JSON.stringify({ amount: Number(amount) }),
         });
       }
+      const currentRecurring = await apiRequest('/recurring');
+      for (const rule of currentRecurring.recurring) {
+        await apiRequest(`/recurring/${encodeURIComponent(rule.id)}`, { method: 'DELETE' });
+      }
+      for (const rule of recurring || []) {
+        await apiRequest('/recurring', {
+          method: 'POST',
+          body: JSON.stringify({
+            type: rule.type, amount: Number(rule.amount), category: rule.category,
+            day: Number(rule.day), note: rule.note || '',
+          }),
+        });
+      }
       return;
     }
     writeJSON(STORAGE_KEYS.transactions, transactions);
     writeJSON(STORAGE_KEYS.budgets, budgets || {});
+    writeJSON(STORAGE_KEYS.recurring, recurring || []);
   }
 
   async clearAll() {
-    return this.replaceAll({ transactions: [], budgets: {} });
+    return this.replaceAll({ transactions: [], budgets: {}, recurring: [] });
   }
 }

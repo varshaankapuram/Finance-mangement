@@ -2,6 +2,7 @@ export const STORAGE_KEYS = {
   transactions: 'fintrack.transactions.v1',
   budgets: 'fintrack.budgets.v1',
   categories: 'fintrack.categories.v1',
+  recurring: 'fintrack.recurring.v1',
   settings: 'fintrack.settings.v1',
 };
 
@@ -160,5 +161,10 @@ export function generateSampleData() {
   return {
     transactions: transactions.sort((a, b) => b.date.localeCompare(a.date)),
     budgets: { ...DEFAULT_BUDGETS },
+    recurring: [
+      { id: uid(), type: 'income', category: 'Salary', amount: 5200, day: 1, note: 'Monthly salary' },
+      { id: uid(), type: 'expense', category: 'Housing', amount: 1550, day: 2, note: 'Rent' },
+      { id: uid(), type: 'expense', category: 'Subscriptions', amount: 42.97, day: 14, note: 'Streaming & cloud' },
+    ],
   };
 }

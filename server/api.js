@@ -1,5 +1,6 @@
 import express from 'express';
 import { buildSummary } from './analytics.js';
+import { buildForecast, buildInsights } from './forecast.js';
 import { ValidationError } from './store.js';
 
 const asyncHandler = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -72,6 +73,23 @@ export function createApi(store) {
     res.status(204).end();
   }));
 
+  // ---- Recurring rules ----
+  router.get('/recurring', asyncHandler(async (_req, res) => {
+    const recurring = await store.listRecurring();
+    res.json({ recurring, total: recurring.length });
+  }));
+
+  router.post('/recurring', asyncHandler(async (req, res) => {
+    const recurring = await store.createRecurring(req.body);
+    res.status(201).json({ recurring });
+  }));
+
+  router.delete('/recurring/:id', asyncHandler(async (req, res) => {
+    const deleted = await store.deleteRecurring(req.params.id);
+    if (!deleted) return res.status(404).json({ error: 'Recurring rule not found' });
+    res.status(204).end();
+  }));
+
   // ---- Financial summary / analytics ----
   router.get('/summary', asyncHandler(async (req, res) => {
     const month = /^\d{4}-\d{2}$/.test(req.query.month || '')
@@ -82,6 +100,21 @@ export function createApi(store) {
       store.listBudgets(),
     ]);
     res.json(buildSummary(transactions, budgets, month));
+  }));
+
+  router.get('/forecast', asyncHandler(async (req, res) => {
+    const month = /^\d{4}-\d{2}$/.test(req.query.month || '')
+      ? req.query.month
+      : new Date().toISOString().slice(0, 7);
+    const [transactions, budgets, recurring] = await Promise.all([
+      store.listTransactions(),
+      store.listBudgets(),
+      store.listRecurring(),
+    ]);
+    res.json({
+      forecast: buildForecast(transactions, recurring, budgets, month, req.query.months),
+      insights: buildInsights(transactions, budgets, month),
+    });
   }));
 
   router.use((err, _req, res, _next) => {

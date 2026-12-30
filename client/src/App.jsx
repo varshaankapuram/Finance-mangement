@@ -21,6 +21,7 @@ export default function App() {
   const [transactions, setTransactions] = useState([]);
   const [budgets, setBudgets] = useState({});
   const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
+  const [recurring, setRecurring] = useState([]);
   const [loading, setLoading] = useState(true);
   const [apiHealth, setApiHealth] = useState(null);
   const [activeView, setActiveView] = useState('dashboard');
@@ -43,6 +44,7 @@ export default function App() {
       setTransactions(data.transactions);
       setBudgets(data.budgets);
       setCategories(data.categories.length ? data.categories : DEFAULT_CATEGORIES);
+      setRecurring(data.recurring || []);
     } catch (err) {
       notify(err.message || 'Could not load data', 'error');
     } finally {
@@ -164,6 +166,27 @@ export default function App() {
     }
   }
 
+  async function handleCreateRecurring(data) {
+    try {
+      await serviceRef.current.createRecurring(data);
+      notify(`Recurring ${data.type} added`, 'success');
+      await refresh();
+    } catch (err) {
+      notify(err.message || 'Could not add recurring rule', 'error');
+      throw err;
+    }
+  }
+
+  async function handleDeleteRecurring(id) {
+    try {
+      await serviceRef.current.deleteRecurring(id);
+      notify('Recurring rule removed', 'success');
+      await refresh();
+    } catch (err) {
+      notify(err.message || 'Could not remove recurring rule', 'error');
+    }
+  }
+
   function handleExportCSV() {
     if (!transactions.length) return notify('No transactions to export', 'info');
     downloadFile(`fintrack-transactions-${currentMonth()}.csv`, transactionsToCSV(transactions), 'text/csv;charset=utf-8');
@@ -209,6 +232,7 @@ export default function App() {
       await serviceRef.current.replaceAll({
         transactions: data.transactions,
         budgets: data.budgets || {},
+        recurring: data.recurring || [],
       });
       await refresh();
       notify(`Restored ${data.transactions.length} transactions`, 'success');
@@ -296,6 +320,8 @@ export default function App() {
                   summary={summary}
                   transactions={transactions}
                   categories={categories}
+                  budgets={budgets}
+                  recurring={recurring}
                   currency={settings.currency}
                   month={month}
                   onAddTransaction={() => setTxModal({})}
@@ -338,6 +364,9 @@ export default function App() {
                   onClearAll={handleClearAll}
                   categories={categories}
                   onCreateCategory={handleCreateCategory}
+                  recurring={recurring}
+                  onCreateRecurring={handleCreateRecurring}
+                  onDeleteRecurring={handleDeleteRecurring}
                 />
               )}
             </>

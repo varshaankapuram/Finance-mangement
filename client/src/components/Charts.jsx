@@ -91,6 +91,36 @@ export function TrendChart({ trend, currency }) {
   );
 }
 
+export function ForecastChart({ forecast, currency }) {
+  const max = Math.max(1, ...forecast.points.map((p) => Math.abs(p.balance)));
+  return (
+    <div className="forecast-chart">
+      <div className="forecast-baseline">
+        <span>Current balance</span>
+        <strong className={forecast.startingBalance < 0 ? 'expense-text' : ''}>
+          {formatMoney(forecast.startingBalance, currency)}
+        </strong>
+      </div>
+      <div className="forecast-points">
+        {forecast.points.map((p) => (
+          <div className="forecast-point" key={p.month}>
+            <div className="forecast-bar-track">
+              <div
+                className={`forecast-bar ${p.balance < 0 ? 'negative' : ''}`}
+                style={{ height: `${Math.max(6, (Math.abs(p.balance) / max) * 100)}%` }}
+              />
+            </div>
+            <strong className={p.balance < 0 ? 'expense-text' : ''}>
+              {formatMoney(p.balance, currency, { compact: true, maximumFractionDigits: 0, minimumFractionDigits: 0 })}
+            </strong>
+            <span>{formatShortMonth(p.month)}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function ProgressBar({ percent, tone = 'normal' }) {
   return (
     <div className="progress-track" role="progressbar" aria-valuenow={Math.min(percent, 100)} aria-valuemin="0" aria-valuemax="100">

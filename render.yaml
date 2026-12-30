@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: fintrack
+    runtime: node
+    region: oregon
+    plan: free
+    buildCommand: npm install && npm --prefix client install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: CORS_ORIGIN
+        value: https://fintrack.onrender.com
+      # Optional: add DB_HOST / DB_PORT / DB_USER / DB_PASSWORD / DB_NAME
+      # to persist data in MySQL instead of the ephemeral JSON file store.

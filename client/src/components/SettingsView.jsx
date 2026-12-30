@@ -5,11 +5,13 @@ import { CURRENCIES } from '../lib/defaults.js';
 export function SettingsView({
   settings, onUpdateSettings, apiHealth, onRefreshHealth,
   onExportCSV, onExportJSON, onImportJSON, onLoadSample, onClearAll,
-  categories, onCreateCategory,
+  categories, onCreateCategory, recurring, onCreateRecurring, onDeleteRecurring,
 }) {
   const jsonFileRef = useRef(null);
   const [newCategory, setNewCategory] = useState({ name: '', type: 'expense', color: '#6366f1' });
   const [catError, setCatError] = useState('');
+  const [recForm, setRecForm] = useState({ type: 'expense', amount: '', category: '', day: '1', note: '' });
+  const [recError, setRecError] = useState('');
 
   async function handleJSONFile(event) {
     const file = event.target.files?.[0];
@@ -30,6 +32,27 @@ export function SettingsView({
       setNewCategory({ name: '', type: 'expense', color: '#6366f1' });
     } catch (err) {
       setCatError(err.message || 'Could not add category');
+    }
+  }
+
+  const recCategories = categories.filter((c) => c.type === recForm.type);
+  const recCategory = recCategories.some((c) => c.name === recForm.category)
+    ? recForm.category
+    : recCategories[0]?.name || '';
+
+  async function handleAddRecurring(event) {
+    event.preventDefault();
+    setRecError('');
+    const amount = Number(recForm.amount);
+    const day = Number(recForm.day);
+    if (!Number.isFinite(amount) || amount <= 0) return setRecError('Enter an amount greater than 0.');
+    if (!Number.isInteger(day) || day < 1 || day > 28) return setRecError('Choose a day from 1 to 28.');
+    if (!recCategory) return setRecError('Add a category first.');
+    try {
+      await onCreateRecurring({ type: recForm.type, amount, category: recCategory, day, note: recForm.note.trim() });
+      setRecForm({ type: recForm.type, amount: '', category: '', day: '1', note: '' });
+    } catch (err) {
+      setRecError(err.message || 'Could not add recurring rule');
     }
   }
 
@@ -114,6 +137,55 @@ export function SettingsView({
           <button type="button" className="btn btn-danger-ghost" onClick={onClearAll}><Icon name="trash" size={16} /> Clear all data</button>
         </div>
         <p className="help-text">Importing a backup replaces current transactions and budgets. Loading sample data also replaces current data.</p>
+      </section>
+
+      <section className="card settings-section">
+        <div className="section-head"><h2>Recurring rules</h2><p>Expected monthly income and bills used for your cash-flow forecast</p></div>
+        {recurring.length > 0 && (
+          <ul className="recurring-list">
+            {recurring.map((rule) => (
+              <li key={rule.id}>
+                <span className={`type-tag ${rule.type}`}>{rule.type}</span>
+                <strong>{rule.category}</strong>
+                <small>Day {rule.day}{rule.note ? ` · ${rule.note}` : ''}</small>
+                <span className={`recurring-amount ${rule.type}`}>
+                  {rule.type === 'income' ? '+' : '−'}{settings.currency} {Number(rule.amount).toFixed(2)}
+                </span>
+                <button
+                  type="button"
+                  className="icon-btn danger"
+                  onClick={() => { if (window.confirm('Remove this recurring rule?')) onDeleteRecurring(rule.id); }}
+                  aria-label={`Remove ${rule.category} recurring rule`}
+                  title="Remove rule"
+                >
+                  <Icon name="trash" size={15} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <form className="recurring-form" onSubmit={handleAddRecurring}>
+          <select
+            value={recForm.type}
+            onChange={(e) => setRecForm({ ...recForm, type: e.target.value, category: '' })}
+            aria-label="Recurring type"
+          >
+            <option value="expense">Expense</option>
+            <option value="income">Income</option>
+          </select>
+          <select
+            value={recCategory}
+            onChange={(e) => setRecForm({ ...recForm, category: e.target.value })}
+            aria-label="Recurring category"
+          >
+            {recCategories.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+          </select>
+          <input type="number" min="0.01" step="0.01" placeholder="Amount" value={recForm.amount} onChange={(e) => setRecForm({ ...recForm, amount: e.target.value })} aria-label="Recurring amount" required />
+          <input type="number" min="1" max="28" step="1" placeholder="Day" value={recForm.day} onChange={(e) => setRecForm({ ...recForm, day: e.target.value })} aria-label="Day of month" required />
+          <input type="text" maxLength="255" placeholder="Note (optional)" value={recForm.note} onChange={(e) => setRecForm({ ...recForm, note: e.target.value })} aria-label="Recurring note" />
+          <button type="submit" className="btn btn-primary btn-sm"><Icon name="plus" size={15} /> Add rule</button>
+        </form>
+        {recError && <p className="form-error" role="alert">{recError}</p>}
       </section>
 
       <section className="card settings-section">

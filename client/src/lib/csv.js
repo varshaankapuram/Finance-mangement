@@ -20,6 +20,11 @@ export function transactionsToCSV(transactions) {
   return [header, ...rows].map((row) => row.map(escapeCSV).join(',')).join('\r\n');
 }
 
+function isValidISODate(date) {
+  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00Z`) : null;
+  return Boolean(parsed && !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date);
+}
+
 function parseCSVLine(line) {
   const cells = [];
   let cell = '';
@@ -65,7 +70,7 @@ export function parseTransactionsCSV(text) {
     const category = cells[iCategory] || '';
     const amount = Number(String(cells[iAmount] || '').replace(/[$,\s]/g, ''));
     const note = cells[iNote] || '';
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !['income', 'expense'].includes(type) || !category || !Number.isFinite(amount) || amount <= 0) {
+    if (!isValidISODate(date) || !['income', 'expense'].includes(type) || !category || !Number.isFinite(amount) || amount <= 0) {
       skipped += 1;
       continue;
     }

@@ -1,7 +1,9 @@
+import { useMemo } from 'react';
 import { Icon } from './Icons.jsx';
-import { DonutChart, TrendChart, ProgressBar } from './Charts.jsx';
-import { formatMoney, formatMonth, formatDate, colorForCategory } from '../lib/defaults.js';
+import { DonutChart, TrendChart, ForecastChart, ProgressBar } from './Charts.jsx';
+import { formatMoney, formatMonth, formatDate, formatShortMonth, colorForCategory } from '../lib/defaults.js';
 import { percentChange } from '../lib/analytics.js';
+import { buildForecast, buildInsights } from '../lib/forecast.js';
 
 function Delta({ current, previous, invert = false }) {
   const change = percentChange(current, previous);
@@ -14,12 +16,21 @@ function Delta({ current, previous, invert = false }) {
 }
 
 export function Dashboard({
-  summary, transactions, categories, currency, month,
+  summary, transactions, categories, budgets, recurring, currency, month,
   onAddTransaction, onNavigate, onEditTransaction,
 }) {
   const recent = [...transactions]
     .sort((a, b) => (b.date === a.date ? (b.createdAt || '').localeCompare(a.createdAt || '') : b.date.localeCompare(a.date)))
     .slice(0, 6);
+
+  const forecast = useMemo(
+    () => buildForecast(transactions, recurring, budgets, month),
+    [transactions, recurring, budgets, month]
+  );
+  const insights = useMemo(
+    () => buildInsights(transactions, budgets, month),
+    [transactions, budgets, month]
+  );
 
   const totalBudget = summary.budgetProgress.reduce((s, b) => s + b.limit, 0);
   const totalSpentBudgeted = summary.budgetProgress.reduce((s, b) => s + b.spent, 0);
@@ -59,6 +70,22 @@ export function Dashboard({
           <span className="kpi-foot">{summary.transactionCount} transactions in {formatMonth(month).split(' ')[0]}</span>
         </div>
       </div>
+
+      {insights.length > 0 && (
+        <section className="card insights-card">
+          <div className="card-head">
+            <div><h2>Smart insights</h2><p>Automatic signals from your spending history</p></div>
+          </div>
+          <ul className="insights-list">
+            {insights.map((insight) => (
+              <li key={`${insight.kind}-${insight.title}`} className={`insight ${insight.tone}`}>
+                <span className="insight-icon"><Icon name={insight.tone === 'warn' ? 'alert' : insight.tone === 'good' ? 'check' : 'budgets'} size={16} /></span>
+                <span><strong>{insight.title}</strong><small>{insight.detail}</small></span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <div className="card-grid two-col">
         <section className="card">
@@ -107,6 +134,27 @@ export function Dashboard({
           <div><h2>Income vs expenses</h2><p>Last 6 months</p></div>
         </div>
         <TrendChart trend={summary.trend} currency={currency} />
+      </section>
+
+      <section className="card">
+        <div className="card-head">
+          <div>
+            <h2>3-month cash-flow forecast</h2>
+            <p>
+              {formatMoney(forecast.projectedIncome, currency)} projected income ·{' '}
+              {formatMoney(forecast.projectedExpense, currency)} projected expenses ({forecast.assumptions.incomeSource}, {forecast.assumptions.expenseSource})
+            </p>
+          </div>
+          <button type="button" className="link-btn" onClick={() => onNavigate('settings')}>
+            {recurring.length} recurring {recurring.length === 1 ? 'rule' : 'rules'} <Icon name="chevronRight" size={14} />
+          </button>
+        </div>
+        <ForecastChart forecast={forecast} currency={currency} />
+        {forecast.runwayMonths && (
+          <p className="forecast-warning">
+            <Icon name="alert" size={15} /> Projected balance turns negative in {formatShortMonth(forecast.points[forecast.runwayMonths - 1].month)}.
+          </p>
+        )}
       </section>
 
       <section className="card">

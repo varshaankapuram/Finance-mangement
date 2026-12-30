@@ -82,6 +82,15 @@ export function validateBudget(payload) {
   return Math.round(amount * 100) / 100;
 }
 
+export function validateRecurring(payload) {
+  const data = validateTransaction({ ...payload, date: '2026-01-15' });
+  const day = Number(payload?.day);
+  if (!Number.isInteger(day) || day < 1 || day > 28) {
+    throw new ValidationError('day must be an integer between 1 and 28');
+  }
+  return { type: data.type, amount: data.amount, category: data.category, day, note: data.note };
+}
+
 function filterTransactions(list, filters = {}) {
   let result = list;
   if (filters.type) result = result.filter((t) => t.type === filters.type);
@@ -103,7 +112,12 @@ function filterTransactions(list, filters = {}) {
 export class JsonStore {
   constructor() {
     this.driver = 'json';
-    this.state = { transactions: [], budgets: {}, categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })) };
+    this.state = {
+      transactions: [],
+      budgets: {},
+      categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
+      recurring: [],
+    };
     this.loaded = false;
   }
 
@@ -118,6 +132,7 @@ export class JsonStore {
         categories: Array.isArray(parsed.categories) && parsed.categories.length
           ? parsed.categories
           : DEFAULT_CATEGORIES.map((c) => ({ ...c })),
+        recurring: Array.isArray(parsed.recurring) ? parsed.recurring : [],
       };
     } catch (err) {
       if (err.code !== 'ENOENT') console.error('[store] Could not read data.json:', err.message);
@@ -225,6 +240,28 @@ export class JsonStore {
     this.state.categories = this.state.categories.filter((c) => c.name !== name);
     if (this.state.categories.length === before) return false;
     delete this.state.budgets[name];
+    await this.save();
+    return true;
+  }
+
+  async listRecurring() {
+    await this.load();
+    return [...this.state.recurring].sort((a, b) => a.day - b.day);
+  }
+
+  async createRecurring(payload) {
+    await this.load();
+    const rule = { id: crypto.randomUUID(), ...validateRecurring(payload), createdAt: new Date().toISOString() };
+    this.state.recurring.push(rule);
+    await this.save();
+    return rule;
+  }
+
+  async deleteRecurring(id) {
+    await this.load();
+    const before = this.state.recurring.length;
+    this.state.recurring = this.state.recurring.filter((r) => r.id !== id);
+    if (this.state.recurring.length === before) return false;
     await this.save();
     return true;
   }
@@ -378,6 +415,36 @@ export class MySQLStore {
     } finally {
       connection.release();
     }
+  }
+
+  async listRecurring() {
+    const [rows] = await this.pool.query(
+      `SELECT id, type, amount, category, day, note,
+              DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000Z') AS createdAt
+       FROM recurring_rules ORDER BY day, created_at`
+    );
+    return rows.map((r) => ({ ...r, amount: Number(r.amount), day: Number(r.day) }));
+  }
+
+  async createRecurring(payload) {
+    const data = validateRecurring(payload);
+    const id = crypto.randomUUID();
+    await this.pool.query(
+      'INSERT INTO recurring_rules (id, type, amount, category, day, note) VALUES (?, ?, ?, ?, ?, ?)',
+      [id, data.type, data.amount, data.category, data.day, data.note]
+    );
+    const [rows] = await this.pool.query(
+      `SELECT id, type, amount, category, day, note,
+              DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000Z') AS createdAt
+       FROM recurring_rules WHERE id = ?`,
+      [id]
+    );
+    return { ...rows[0], amount: Number(rows[0].amount), day: Number(rows[0].day) };
+  }
+
+  async deleteRecurring(id) {
+    const [result] = await this.pool.query('DELETE FROM recurring_rules WHERE id = ?', [id]);
+    return result.affectedRows > 0;
   }
 }
 
